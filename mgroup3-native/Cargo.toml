@@ -36,7 +36,17 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 memmap2 = "0.9"
 # Global allocator (feature-gated, default on). secure mode is left OFF —
 # hardened heap metadata costs ~a few % and buys nothing here. See lib.rs.
-mimalloc = { version = "0.1", optional = true, default-features = false }
+# NOTE: `v2` 를 **명시**해야 한다. mimalloc 크레이트 0.1.49 (2026-04-19) 부터 기본이
+# mimalloc v3 로 바뀌었는데, 번들된 v3.3.2 에는 멀티스레드 초기화 회귀가 있다
+# (microsoft/mimalloc#1287, #1356): 첫 할당이 non-main 스레드에서 일어나면 mimalloc 이 그
+# 스레드를 main 으로 오인하고, 그 스레드가 종료될 때 main theap 의 `tld` 가 NULL 이 되어
+# 이후 스레드의 `mi_thread_init` 이 NULL+0x18 을 역참조하며 SIGSEGV 한다. macOS 에서는 v3 가
+# pthread TSD 슬롯 108/109 를 무단 점유하는 것도 겹친다 (v3/prim.h 의 `MI_TLS_MODEL_FIXED_SLOT`).
+# JVM 이 dlopen 후 여러 스레드에서 동시에 첫 파싱을 하면 재현된다 (플랫폼 스레드 8개 기준
+# 20회 중 18회 크래시). v2 는 이 코드라인 자체가 다르고, 슬롯 점유 경로도 `MI_MALLOC_OVERRIDE`
+# 로 게이팅돼 있어 이 빌드(override off)에서는 per-image `__thread` 로 떨어진다.
+# upstream 수정(v3.4.1+)이 크레이트에 반영되면 재검토.
+mimalloc = { version = "0.1", optional = true, default-features = false, features = ["v2"] }
 # Alternative allocator for A/B comparison (feature `jemalloc`, off by default).
 tikv-jemallocator = { version = "0.6", optional = true }
 
