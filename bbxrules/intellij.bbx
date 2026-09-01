@@ -51,7 +51,7 @@ namespace intellij {
     }
 
     // 2) 노드 union — 같은 id 는 첫 등장 노드 유지.
-    let mergedNodes: map<string, jvm.JvmLibNode> = {}
+    let mergedNodes: mutmap<string, jvm.JvmLibNode> = {}
     for lib in allLibs {
       for (id, node) in lib.nodes {
         match mergedNodes[id] {
@@ -76,8 +76,8 @@ namespace intellij {
     let ideaDir: path = ".idea"
     let librariesDir: path = ".idea/libraries"
     file.createDirectory(librariesDir)
-    let libNameById: map<string, string> = {}
-    let libFileNameById: map<string, string> = {}
+    let libNameById: mutmap<string, string> = {}
+    let libFileNameById: mutmap<string, string> = {}
     for id in libraryIds {
       match mergedNodes[id] {
         case .none -> {}
@@ -200,7 +200,7 @@ namespace intellij {
     mergedNodes: map<string, jvm.JvmLibNode>,
   ): list<string> {
     let result: list<string> = []
-    let visited: map<string, bool> = {}
+    let visited: mutmap<string, bool> = {}
     let queue: list<string> = direct
     while queue.size > 0u64 {
       let id = queue[0u64]
