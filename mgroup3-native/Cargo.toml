@@ -36,7 +36,39 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 memmap2 = "0.9"
 # Global allocator (feature-gated, default on). secure mode is left OFF —
 # hardened heap metadata costs ~a few % and buys nothing here. See lib.rs.
-mimalloc = { version = "0.1", optional = true, default-features = false }
+#
+# This is the official Rust crate from the mimalloc repository itself
+# (`contrib/rust`: packages `mimalloc` + `mimalloc-sys`, versioned like
+# mimalloc). It is not published on crates.io, hence the git dependency. Do
+# not confuse it with crates.io's `mimalloc` (purpleprotocol/mimalloc_rust,
+# built on `libmimalloc-sys`) — same `mimalloc::MiMalloc` API, another project.
+#
+# Why not the crates.io crate (used here until 2026-12-08): its newest release
+# (mimalloc 0.1.52 / libmimalloc-sys 0.1.49) builds mimalloc v3.3.2, which
+# crashes when the cdylib is loaded by a thread that later exits — the normal
+# case under a JVM, where the first worker thread that needs the parser calls
+# dlopen. v3.3.2 keeps the loader thread's id (= its thread pointer) as "the
+# main thread" after tearing its static theap down; glibc hands the cached
+# stack + TCB to the next new thread, which is then mistaken for the main
+# thread, gets the dead theap, and segfaults on its first allocation
+# (`mi_thread_init → mi_heap_main → _mi_subproc`, NULL tld; linux-amd64).
+# Upstream fixed it in v3.4.0 (v3.4.0, v3.5.0 and v3.7.2 pass the same
+# sequence, and so does the v2 line behind the crates.io crate's `v2` feature).
+#
+# The tag IS the version pin: the generated parser crate that links this one
+# has no committed Cargo.lock and resolves afresh on every machine, so nothing
+# else holds the version. To upgrade, change the tag here and in
+# mgroup4-native, rebuild the cdylibs on every platform, and run
+# `cargo build --release && cargo test --release --test loader_thread_exit`.
+#
+# `local_dynamic_tls` is the crate's setting for "mimalloc is part of a
+# dynamically loaded library", which is what the generated parser cdylib is
+# (the JVM dlopens it). Without it mimalloc's thread locals use the
+# initial-exec TLS model: the cdylib is then marked STATIC_TLS and only loads
+# while the host process has static-TLS surplus left ("cannot allocate memory
+# in static TLS block" otherwise — which the JVM side would turn into a silent
+# fallback to the slow parser). No measurable cost: see PERFORMANCE.md.
+mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.2", optional = true, features = ["local_dynamic_tls"] }
 # Alternative allocator for A/B comparison (feature `jemalloc`, off by default).
 tikv-jemallocator = { version = "0.6", optional = true }
 
