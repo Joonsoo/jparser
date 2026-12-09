@@ -360,14 +360,31 @@ self-time** (`_xzm_xzone_malloc` / `_xzm_free` / `_malloc_zone_malloc` in
 short-lived: `AcceptCondition` composites rebuilt in `and_from` (mostly 2–3
 element), `MilestonePath` `Rc`, and `evolve`'s small `Vec`s. Rather than chase
 those individually, we swapped the **global allocator** to
-[`mimalloc`](https://crates.io/crates/mimalloc) — semantically invisible
+[`mimalloc`](https://github.com/microsoft/mimalloc) — semantically invisible
 (output byte-identical) and low-risk.
 
 Feature gate (`Cargo.toml`, default on):
 
 - `default = ["mimalloc"]` → `#[global_allocator]` = `mimalloc::MiMalloc`
-  (secure mode **off** — `default-features = false` on the dep; hardened heap
+  (secure mode **off** — no `secure*` feature on the dep; hardened heap
   metadata costs a few % and buys nothing here).
+- The dep is the **official crate from the mimalloc repository**
+  (`contrib/rust`, a git dependency pinned by tag — `tag = "v3.7.2"`), since
+  2026-12-08. Until then it was crates.io's `mimalloc` 0.1 (`default-features
+  = false` there turned its secure mode off; the official crate is non-secure
+  by default). That crate's newest release builds mimalloc v3.3.2, and v3.3.2
+  segfaults when the cdylib is loaded by a thread that later exits and a new
+  thread reuses its stack — the normal case under a JVM (`_mi_subproc`, NULL
+  tld). Upstream fixed it in v3.4.0. The `Cargo.toml` comment has the details
+  and the upgrade steps, and `mgroup3-native/tests/loader_thread_exit.rs` is
+  the regression test (the test process dies with SIGSEGV on v3.3.2).
+  The crate's `local_dynamic_tls` feature is on because the cdylib is
+  dlopen'ed (otherwise it is marked STATIC_TLS and depends on the host
+  process's static-TLS surplus to load). Parse time on linux-amd64 is within
+  noise across these allocator builds (328 `.mu` files / 3.2 MB through the
+  generated mulang parser; v2 / v3.7.2 initial-exec / v3.7.2 local-dynamic —
+  1 thread: 80.9–83.6 s / 77.7–81.8 s / 78.7–79.7 s, 16 threads: 12.5–13.1 s
+  / 11.8–12.5 s / 12.2–12.3 s).
 - `--no-default-features` → system allocator (A/B baseline).
 - `--no-default-features --features jemalloc` → `tikv-jemallocator`, kept for
   comparison. The two allocator features are mutually exclusive by construction

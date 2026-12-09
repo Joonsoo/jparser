@@ -36,17 +36,46 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 memmap2 = "0.9"
 # Global allocator (feature-gated, default on). secure mode is left OFF —
 # hardened heap metadata costs ~a few % and buys nothing here. See lib.rs.
-# NOTE: `v2` 를 **명시**해야 한다. mimalloc 크레이트 0.1.49 (2026-04-19) 부터 기본이
-# mimalloc v3 로 바뀌었는데, 번들된 v3.3.2 에는 멀티스레드 초기화 회귀가 있다
-# (microsoft/mimalloc#1287, #1356): 첫 할당이 non-main 스레드에서 일어나면 mimalloc 이 그
-# 스레드를 main 으로 오인하고, 그 스레드가 종료될 때 main theap 의 `tld` 가 NULL 이 되어
-# 이후 스레드의 `mi_thread_init` 이 NULL+0x18 을 역참조하며 SIGSEGV 한다. macOS 에서는 v3 가
-# pthread TSD 슬롯 108/109 를 무단 점유하는 것도 겹친다 (v3/prim.h 의 `MI_TLS_MODEL_FIXED_SLOT`).
-# JVM 이 dlopen 후 여러 스레드에서 동시에 첫 파싱을 하면 재현된다 (플랫폼 스레드 8개 기준
-# 20회 중 18회 크래시). v2 는 이 코드라인 자체가 다르고, 슬롯 점유 경로도 `MI_MALLOC_OVERRIDE`
-# 로 게이팅돼 있어 이 빌드(override off)에서는 per-image `__thread` 로 떨어진다.
-# upstream 수정(v3.4.1+)이 크레이트에 반영되면 재검토.
-mimalloc = { version = "0.1", optional = true, default-features = false, features = ["v2"] }
+#
+# This is the official Rust crate from the mimalloc repository itself
+# (`contrib/rust`: packages `mimalloc` + `mimalloc-sys`, versioned like
+# mimalloc). It is not published on crates.io, hence the git dependency. Do
+# not confuse it with crates.io's `mimalloc` (purpleprotocol/mimalloc_rust,
+# built on `libmimalloc-sys`) — same `mimalloc::MiMalloc` API, another project.
+#
+# Why not the crates.io crate (used here until 2026-12-08): its newest release
+# (mimalloc 0.1.52 / libmimalloc-sys 0.1.49) builds mimalloc v3.3.2, which
+# crashes when the cdylib is loaded by a thread that later exits — the normal
+# case under a JVM, where the first worker thread that needs the parser calls
+# dlopen. v3.3.2 keeps the loader thread's id (= its thread pointer) as "the
+# main thread" after tearing its static theap down; glibc hands the cached
+# stack + TCB to the next new thread, which is then mistaken for the main
+# thread, gets the dead theap, and segfaults on its first allocation
+# (`mi_thread_init → mi_heap_main → _mi_subproc`, NULL tld; linux-amd64).
+# Upstream fixed it in v3.4.0 (v3.4.0, v3.5.0 and v3.7.2 pass the same
+# sequence, and so does the v2 line behind the crates.io crate's `v2` feature).
+#
+# macOS (darwin-aarch64) was checked on 2026-12-08 as well: with the crates.io
+# crate's v3.3.2 the generated mulang parser dylib crashed the JVM in 15 of 20
+# runs (8 threads parsing at once right after dlopen, then thread churn —
+# SIGSEGV in `mi_thread_init`); with this v3.7.2 dependency 20 of 20 runs pass.
+# That replaces the Mac-only workaround of 2026-08-12, which pinned the
+# crates.io crate's `v2` feature (it also passes 20 of 20).
+#
+# The tag IS the version pin: the generated parser crate that links this one
+# has no committed Cargo.lock and resolves afresh on every machine, so nothing
+# else holds the version. To upgrade, change the tag here and in
+# mgroup3-native, rebuild the cdylibs on every platform, and run
+# mgroup3-native's `loader_thread_exit` test (same allocator setup as this crate).
+#
+# `local_dynamic_tls` is the crate's setting for "mimalloc is part of a
+# dynamically loaded library", which is what the generated parser cdylib is
+# (the JVM dlopens it). Without it mimalloc's thread locals use the
+# initial-exec TLS model: the cdylib is then marked STATIC_TLS and only loads
+# while the host process has static-TLS surplus left ("cannot allocate memory
+# in static TLS block" otherwise — which the JVM side would turn into a silent
+# fallback to the slow parser). No measurable cost: see PERFORMANCE.md.
+mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.2", optional = true, features = ["local_dynamic_tls"] }
 # Alternative allocator for A/B comparison (feature `jemalloc`, off by default).
 tikv-jemallocator = { version = "0.6", optional = true }
 
